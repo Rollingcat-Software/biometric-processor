@@ -2,32 +2,46 @@
 
 ## [Unreleased]
 
-### 2026-11-09 - Aged-embedding lookup no longer imports the undeclared `pytz`
+### 2026-11-09 - `alembic upgrade head` builds the schema on an empty database (#189)
 
-- `PgVectorEmbeddingRepository.find_created_at` converted the enrollment timestamp with
-  `pytz`, which is not in `requirements.txt` and is not installed in the image. Every
-  verify on production logged `Failed to fetch created_at ...: No module named 'pytz'` and
-  returned `None`, so the adaptive aged-embedding threshold could never apply. It now uses
-  the stdlib `datetime.timezone.utc`. Covered by
-  `tests/unit/infrastructure/persistence/test_pgvector_find_created_at.py`.
-- Scanned every third-party import under `app/` against `requirements.txt`, the known-good
-  lock and the Dockerfile: `pytz` was the only undeclared import on a live path without an
-  `ImportError` guard (`celery`/`kombu` sit in `app/workers`, reached only from the unmounted
-  admin module inside a `try`; `dlib`, `webrtcvad` and `opentelemetry` are guarded optional
-  imports).
-- **Matching-policy change, not only an import fix.** Because `find_created_at` always
-  returned `None`, the aged-embedding branch in `VerifyFaceUseCase.match_embedding` had never
-  run in production. With this fix a template older than `VERIFICATION_THRESHOLD_AGED_YEARS`
-  (default 2.0, i.e. more than 730 days) is matched against `VERIFICATION_THRESHOLD_AGED`
-  (default 0.55, not set on production) instead of `VERIFICATION_THRESHOLD` (0.4 on
-  production). That raises the accepted cosine distance for those users by 0.15 and so can
-  raise FAR. Effect today: none. A read-only query on production `biometric_db` on
-  2026-11-09 found 22 live `face_embeddings` rows, oldest created 2026-03-17 15:10:41 UTC,
-  0 older than 730 days, so the first template turns aged in March 2028. Any published
-  FAR/FRR figure measured at the standard threshold is unaffected until then. To keep one
-  threshold for everyone, set `VERIFICATION_THRESHOLD_AGED` equal to
-  `VERIFICATION_THRESHOLD` (allowed by the config validator). The applied threshold is
-  pinned by `tests/unit/application/test_verify_face_aged_threshold.py`.
+- `models.py`: `FaceEmbeddingModel.metadata` and `APIKeyModel.metadata` are now the attribute
+  `meta` mapped to a column named `metadata` (the name is reserved by SQLAlchemy Declarative,
+  so importing the models, and with it every alembic command, failed). `api_keys.metadata`
+  exists in the migrated schema; `face_embeddings` has no `metadata` column (model drift, below).
+- `alembic/env.py` no longer imports the models and sets `target_metadata = None`:
+  autogenerate is disabled. The models do not describe the migrated schema
+  (`FaceEmbeddingModel` differs from `face_embeddings`; `voice_enrollments`,
+  `client_embedding_observations` and `biometric_data` have no model), so
+  `alembic revision --autogenerate` proposed dropping live tables. It and `alembic check`
+  now stop with "does not provide a MetaData object". Write revisions by hand.
+- 0001: the four `postgresql.ENUM(...)` columns pass the type as `name=`; the positional
+  argument is an enum value, so the types had no name and `proctor_sessions` failed.
+- New revision `0002a_embedding_tables` between 0002 and 0003 creates `face_embeddings` and
+  `voice_enrollments` (`IF NOT EXISTS`) in the shape the pgvector repositories use. No
+  revision created them before, so 0003 and 0005 failed on an empty database. A database
+  already at 0003 or later never runs it. An existing table is kept only when it already
+  has every column 0002a creates; otherwise (for example `face_embeddings` from
+  `scripts/init-db.sql`) the upgrade stops with an error naming the missing columns. Its
+  downgrade drops the two tables only while both are empty and refuses while either stores
+  an enrollment.
+- 0004 widens `alembic_version.version_num` to `VARCHAR(64)` before its own 34-character
+  revision id is stamped into the default `VARCHAR(32)` column.
+- CI: new `Alembic Migrations (empty DB)` job (pgvector pg17) runs `upgrade head`, a
+  `downgrade base` / `upgrade head` round trip, and
+  `tests/integration/persistence/test_alembic_empty_database.py`, which drives the face,
+  voice and client-observation repositories through the migrated schema, plus
+  `test_alembic_existing_database.py` (pre-existing tables, guarded downgrade, autogenerate
+  refusal) in scratch databases. The CI path filters now include `alembic.ini` and
+  `requirements*.lock`. The integration
+  job now builds its schema with `alembic upgrade head` instead of a hand-written copy.
+- `PgVectorEmbeddingRepository.find_created_at` used `pytz`, which is not installed (pandas 3
+  dropped it), so it logged an error and returned `None` for every user and the aged-template
+  threshold in `VerifyFaceUseCase` never applied. It now uses `datetime.timezone.utc`. Found by
+  the new repository test against the migrated schema. Effect today: only enrollments older
+  than `VERIFICATION_THRESHOLD_AGED_YEARS` (default 2) get `VERIFICATION_THRESHOLD_AGED`.
+- Not changed: the proctoring tables from 0001 still differ from what
+  `PostgresSessionRepository` / `PostgresIncidentRepository` write. Both are unused while
+  `PROCTOR_STORAGE_TYPE=memory` and `PROCTORING_ROUTER_ENABLED=false` (the defaults).
 
 ### 2026-11-09 - Challenge draws come from the OS CSPRNG behind a random source port
 

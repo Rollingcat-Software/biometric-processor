@@ -1010,7 +1010,8 @@ class PgVectorEmbeddingRepository:
                 created_at = row["created_at"]
                 # asyncpg returns timezone-aware datetimes; strip tz info so
                 # arithmetic with datetime.utcnow() (naïve) stays consistent.
-                if created_at.tzinfo is not None:
+                # stdlib timezone.utc: pytz is not a dependency (pandas 3 dropped it).
+                if hasattr(created_at, "tzinfo") and created_at.tzinfo is not None:
                     created_at = created_at.astimezone(timezone.utc).replace(tzinfo=None)
                 return created_at
 
