@@ -1,0 +1,25 @@
+# Version updates stay off (limit 0); only security updates are raised.
+# Security updates are grouped into one pull request per ecosystem so the
+# repository does not collect many single-package Dependabot PRs.
+version: 2
+updates:
+  - package-ecosystem: "npm"
+    directory: "/demo-ui"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 0
+    groups:
+      security:
+        applies-to: security-updates
+        patterns:
+          - "*"
+  - package-ecosystem: "pip"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 0
+    groups:
+      security:
+        applies-to: security-updates
+        patterns:
+          - "*"
