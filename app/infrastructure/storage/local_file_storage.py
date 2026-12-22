@@ -15,7 +15,7 @@ import aiofiles
 from fastapi import UploadFile
 
 from app.core.config import settings
-from app.domain.exceptions.storage_errors import FileStorageError
+from app.domain.exceptions.storage_errors import FileStorageError, InvalidUploadError
 
 logger = logging.getLogger(__name__)
 
@@ -78,14 +78,14 @@ class LocalFileStorage:
             Absolute path to saved file
 
         Raises:
-            FileStorageError: When save operation fails or validation fails
+            InvalidUploadError: When the file is empty, too large or of a wrong type
+            FileStorageError: When the save operation fails
         """
         try:
             # SECURITY: Validate file extension
             file_extension = self._get_file_extension(file.filename or "")
             if file_extension not in self.ALLOWED_EXTENSIONS:
-                raise FileStorageError(
-                    operation="save",
+                raise InvalidUploadError(
                     file_path=file.filename or "unknown",
                     reason=f"File type not allowed. Allowed types: {', '.join(self.ALLOWED_EXTENSIONS)}",
                 )
@@ -108,15 +108,13 @@ class LocalFileStorage:
             if file_size > self._max_file_size:
                 max_mb = self._max_file_size / 1024 / 1024
                 actual_mb = file_size / 1024 / 1024
-                raise FileStorageError(
-                    operation="save",
+                raise InvalidUploadError(
                     file_path=file.filename or "unknown",
                     reason=f"File size ({actual_mb:.2f} MB) exceeds maximum allowed size ({max_mb:.1f} MB)",
                 )
 
             if file_size == 0:
-                raise FileStorageError(
-                    operation="save",
+                raise InvalidUploadError(
                     file_path=file.filename or "unknown",
                     reason="File is empty (0 bytes)",
                 )

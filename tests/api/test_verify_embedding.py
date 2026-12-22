@@ -315,3 +315,25 @@ async def test_enroll_embedding_null_tenant_id_accepted():
 
     assert response.success is True
     assert repo.save_calls[0]["tenant_id"] is None
+
+
+# ---------------------------------------------------------------------------
+# Values that overflow float32 are refused, and refused with a readable 422
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("request_type", [EmbeddingVerifyRequest, EmbeddingEnrollRequest])
+@pytest.mark.parametrize("value", [1e39, -1e39, 1001.0, float("inf"), float("nan")])
+def test_embedding_requests_refuse_values_out_of_range(request_type, value):
+    with pytest.raises(PydanticValidationError):
+        request_type(user_id="user-1", embedding=[0.0] * 511 + [value])
+
+
+def test_similarity_that_is_not_a_number_is_the_largest_distance():
+    calculator = CosineSimilarityCalculator(threshold=0.4)
+    probe = np.full(512, np.inf, dtype=np.float32)
+
+    distance = calculator.calculate(probe, np.asarray(_unit_vector(1), dtype=np.float32))
+
+    assert distance == 1.0
+    assert not calculator.is_match(probe, np.asarray(_unit_vector(1), dtype=np.float32))
