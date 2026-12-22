@@ -2,20 +2,15 @@
 
 ## [Unreleased]
 
-### 2026-12-22 - A made-up voice vector no longer verifies; bad uploads answer 4xx
+### 2026-12-22 - Stricter embedding values; bad uploads answer 4xx
 
-- `POST /voice/verify-embedding` accepted any enrolled user for a vector such as 256 times
-  `1e39`: a legal JSON number, but infinite as a 32-bit float, so the similarity was not a
-  number and `min(1.0, nan)` made it confidence 1.0. A similarity that is not a number is now
-  no match. The path is reachable only where identity-core-api switches client-side voice
-  embedding on (off by default).
 - The four embedding request bodies (face and voice, verify and enroll) refuse values that are
   not finite or outside -1000..1000, with one shared rule (`app/api/schemas/embedding_vector.py`).
-  A face distance that is not a number is reported as the largest distance (it never matched).
+- A voice similarity that is not a number is no match, and a face distance that is not a number
+  is the largest distance.
 - An uploaded picture that is empty, too large or of a wrong type answers HTTP 400
-  `INVALID_UPLOAD` instead of 500 `FILE_STORAGE_ERROR`. identity-core-api counts 5xx as an outage
-  of this service, so one caller's empty pictures could shut face login for everybody. A storage
-  failure of our own still answers 500 `FILE_STORAGE_ERROR`.
+  `INVALID_UPLOAD` instead of 500 `FILE_STORAGE_ERROR`: identity-core-api reads 5xx as an outage
+  of this service. A storage failure of our own still answers 500 `FILE_STORAGE_ERROR`.
 
 ### 2026-11-09 - `alembic upgrade head` builds the schema on an empty database (#189)
 
