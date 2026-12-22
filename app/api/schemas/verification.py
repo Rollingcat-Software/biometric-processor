@@ -4,6 +4,8 @@ from typing import Any, List, Optional
 
 from pydantic import BaseModel, Field, field_validator
 
+from app.api.schemas.embedding_vector import validate_embedding_vector
+
 # Facenet512 embedding dimensionality. The precomputed-embedding routes accept
 # ONLY a full-length vector — a wrong length is a hard 422, never a silent
 # truncate/pad.
@@ -47,13 +49,8 @@ class EmbeddingVerifyRequest(BaseModel):
 
     @field_validator("embedding")
     @classmethod
-    def _validate_embedding_length(cls, value: List[float]) -> List[float]:
-        if len(value) != EMBEDDING_DIMENSION:
-            raise ValueError(
-                f"embedding must have exactly {EMBEDDING_DIMENSION} elements, "
-                f"got {len(value)}"
-            )
-        return value
+    def _validate_embedding(cls, value: List[float]) -> List[float]:
+        return validate_embedding_vector(value, EMBEDDING_DIMENSION)
 
 
 class EnrollmentExistsResponse(BaseModel):

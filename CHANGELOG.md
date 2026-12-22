@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+### 2026-12-22 - Stricter embedding values; bad uploads answer 4xx
+
+- The four embedding request bodies (face and voice, verify and enroll) refuse values that are
+  not finite or outside -1000..1000, with one shared rule (`app/api/schemas/embedding_vector.py`).
+- A voice similarity that is not a number is no match, and a face distance that is not a number
+  is the largest distance.
+- An uploaded picture that is empty, too large or of a wrong type answers HTTP 400
+  `INVALID_UPLOAD` instead of 500 `FILE_STORAGE_ERROR`: identity-core-api reads 5xx as an outage
+  of this service. A storage failure of our own still answers 500 `FILE_STORAGE_ERROR`.
+
 ### 2026-11-09 - `alembic upgrade head` builds the schema on an empty database (#189)
 
 - `models.py`: `FaceEmbeddingModel.metadata` and `APIKeyModel.metadata` are now the attribute

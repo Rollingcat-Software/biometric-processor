@@ -603,3 +603,41 @@ def test_enroll_embedding_rejects_wrong_length(bad_len):
         voice_routes.VoiceEnrollEmbeddingRequest(
             user_id="u", embedding=[0.0] * bad_len
         )
+
+
+# ---------------------------------------------------------------------------
+# A vector that overflows float32 must never verify
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "probe",
+    [
+        np.full(256, np.inf, dtype=np.float32),
+        np.array([np.inf] + [0.0] * 255, dtype=np.float32),
+        np.full(256, np.nan, dtype=np.float32),
+    ],
+    ids=["all infinite", "one infinite", "all NaN"],
+)
+async def test_similarity_that_is_not_a_number_is_no_match(probe):
+    """``min(1.0, nan)`` is 1.0: such a probe was accepted with confidence 1.0."""
+    repo = Mock()
+    repo.find_by_user_id = AsyncMock(return_value=_unit_embedding(7))
+
+    with patch.object(voice_routes, "get_voice_repository", return_value=repo):
+        response = await voice_routes._match_probe_against_enrollment("user-1", probe)
+
+    assert response.verified is False
+    assert response.confidence == 0.0
+
+
+@pytest.mark.parametrize("schema", ["VoiceEmbeddingRequest", "VoiceEnrollEmbeddingRequest"])
+@pytest.mark.parametrize("value", [1e39, -1e39, 1001.0, float("inf"), float("nan")])
+def test_voice_embedding_requests_refuse_values_out_of_range(schema, value):
+    """1e39 is a legal JSON number, but it is infinite as a 32-bit float."""
+    from pydantic import ValidationError
+
+    embedding = [0.0] * 255 + [value]
+    with pytest.raises(ValidationError):
+        getattr(voice_routes, schema)(user_id="user-1", embedding=embedding)
