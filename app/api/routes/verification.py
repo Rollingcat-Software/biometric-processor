@@ -9,6 +9,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPExcepti
 from app.api.schemas.verification import (
     EmbeddingVerifyRequest,
     EnrollmentExistsResponse,
+    LivenessEvidence,
     VerificationResponse,
 )
 from app.application.services.device_spoof_risk_evaluator import (
@@ -25,6 +26,7 @@ from app.core.container import (
 )
 from app.core.config import get_settings
 from app.core.validation import ValidationError, validate_image_file, validate_user_id, validate_tenant_id
+from app.domain.entities.liveness_result import LivenessResult
 from app.domain.exceptions.face_errors import PoorImageQualityError
 from app.domain.interfaces.file_storage import IFileStorage
 from app.infrastructure.persistence.client_embedding_observation_repository import (
@@ -334,6 +336,23 @@ def _evaluate_antispoof_pipeline_safe(image_path: str) -> Optional[dict]:
         return None
 
 
+def _liveness_evidence(result: LivenessResult, suppressed_block: bool = False) -> LivenessEvidence:
+    """State what /verify checked, so the caller never has to assume it.
+
+    identity-core-api accepts a picture for an enforced tenant only with
+    ``checked`` and ``is_live`` both true. The ``fail_open`` policy for a missing
+    anti-spoof model passes a picture nobody checked, and
+    ``ANTISPOOF_BLOCK_ENFORCE=false`` lets a blocked one through: neither is a
+    proof of a live person, and both are stated here.
+    """
+    details = result.details or {}
+    return LivenessEvidence(
+        checked=not details.get("antispoof_model_missing", False),
+        is_live=result.is_live and not suppressed_block,
+        backend=settings.get_liveness_backend(),
+    )
+
+
 @router.post("/verify", response_model=VerificationResponse, status_code=200)
 async def verify_face(
     request: Request,
@@ -461,6 +480,7 @@ async def verify_face(
                 threshold=0.0,
                 message=f"Image quality too low for verification (score: {e.quality_score:.0f}/100). "
                 "Please ensure good lighting and face the camera directly.",
+                liveness=_liveness_evidence(liveness_result),
             )
 
         message = "Face verified successfully" if result.verified else "Face does not match"
@@ -520,6 +540,7 @@ async def verify_face(
             distance=result.distance,
             threshold=result.threshold,
             message=message,
+            liveness=_liveness_evidence(liveness_result, suppressed_block=block_reason is not None),
             device_spoof_risk=device_spoof_risk,
             antispoof_pipeline=antispoof_pipeline,
             ear_liveness=ear_liveness,

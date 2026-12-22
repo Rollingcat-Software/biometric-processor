@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+### 2026-12-22 - `/verify` states what it checked about a live person
+
+- `VerificationResponse.liveness` = `{checked, is_live, backend}`. `POST /verify` sets it on
+  every 200 answer; `POST /verify-embedding` leaves it null, because without a picture nothing
+  was checked. `checked` is false when the anti-spoof model is missing (policy `fail_open`);
+  `is_live` is false when a block was suppressed with `ANTISPOOF_BLOCK_ENFORCE=false`.
+- identity-core-api accepts a picture for an enforced tenant only with both true. Additive
+  field, no behaviour change for other callers. Deploy this before enforcing a tenant.
+
 ### 2026-11-09 - `alembic upgrade head` builds the schema on an empty database (#189)
 
 - `models.py`: `FaceEmbeddingModel.metadata` and `APIKeyModel.metadata` are now the attribute
