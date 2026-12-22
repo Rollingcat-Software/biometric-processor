@@ -623,6 +623,10 @@ Content-Type: multipart/form-data
 
 **Threshold:** Score ≥ 70.0 = Live (configurable via `LIVENESS_THRESHOLD`)
 
+With the `uniface` backend (production) the score is the model's probability of a **live** face,
+0 to 100. A picture that the model calls fake is refused whatever its score or the threshold, and
+so is an answer in a format the service does not know.
+
 ---
 
 ### Batch Enrollment

@@ -482,6 +482,8 @@ class LiveCameraAnalysisUseCase:
                 else:
                     metadata[key] = value
 
+            # Motion and pulse may lower the detector's verdict, never lift a
+            # rejection: a moving photo or a replayed video shows both.
             temporal_result = await self._analyze_temporal_consistency(face_image)
             if temporal_result is not None:
                 metadata["temporal_consistency_reason"] = temporal_result["reason"]
@@ -507,7 +509,10 @@ class LiveCameraAnalysisUseCase:
                     )
                     liveness_threshold_getter = getattr(self._liveness_detector, "get_liveness_threshold", None)
                     if callable(liveness_threshold_getter):
-                        effective_is_live = effective_score >= float(liveness_threshold_getter())
+                        effective_is_live = (
+                            liveness_result.is_live
+                            and effective_score >= float(liveness_threshold_getter())
+                        )
                     scores["base_liveness_score"] = float(liveness_result.score)
                     scores["liveness_score"] = float(effective_score)
                     scores["temporal_adjusted_liveness_score"] = float(effective_score)
@@ -538,7 +543,10 @@ class LiveCameraAnalysisUseCase:
                     )
                     liveness_threshold_getter = getattr(self._liveness_detector, "get_liveness_threshold", None)
                     if callable(liveness_threshold_getter):
-                        effective_is_live = effective_score >= float(liveness_threshold_getter())
+                        effective_is_live = (
+                            liveness_result.is_live
+                            and effective_score >= float(liveness_threshold_getter())
+                        )
                     scores.setdefault("base_liveness_score", float(liveness_result.score))
                     scores["liveness_score"] = float(effective_score)
                     scores["rppg_adjusted_liveness_score"] = float(effective_score)
