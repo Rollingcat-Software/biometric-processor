@@ -97,6 +97,8 @@ class HybridLivenessDetector(ILivenessDetector):
             and enhanced_result.score >= self._min_enhanced_soft_accept_score
             and enhanced_result.confidence >= self._min_enhanced_soft_accept_confidence
             and uniface_result.score >= self._min_uniface_soft_accept_score
+            # Soft accept forgives a low score, never a spoof verdict.
+            and uniface_result.details.get("is_real") is True
         )
         is_live = strict_accept or soft_accept
         return LivenessResult(
