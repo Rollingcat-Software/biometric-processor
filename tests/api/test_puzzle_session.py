@@ -18,7 +18,9 @@ Coverage:
   * verdict before all complete → verified:false;
   * verdict after all valid → verified:true, THEN a second verdict → false
     (single-use / consumed);
-  * verdict with wrong user_id/tenant_id → false (owner binding);
+  * verdict with wrong user_id/tenant_id → false (owner binding), and the
+    owner's session stays usable;
+  * submit with another owner → 404, and the owner's session stays unchanged;
   * expired session → false / 404;
   * the session spans both face and hand challenge types.
 """
@@ -79,8 +81,9 @@ def _create(client: TestClient, allowed, count, user=_USER, tenant=_TENANT) -> d
     return resp.json()
 
 
-def _submit(client: TestClient, sid: str, action: str, metrics=None) -> dict:
+def _submit(client: TestClient, sid: str, action: str, metrics=None, **owner) -> dict:
     body = {
+        **owner,
         "action": action,
         "metrics": metrics if metrics is not None else _VALID_METRICS.get(action, {}),
         "start_timestamp_ms": _BASE_START,
@@ -268,16 +271,57 @@ def test_verdict_wrong_tenant_is_false(client: TestClient) -> None:
     assert resp.json()["verified"] is False
 
 
-def test_verdict_owner_mismatch_also_consumes(client: TestClient) -> None:
-    """A failed (owner-mismatch) verdict still consumes the session (anti-replay)."""
-    data = _create(client, ["close_left_eye"], count=1)
-    sid = data["session_id"]
+@pytest.mark.parametrize(
+    "user, tenant", [("other-user", _TENANT), (_USER, "other-tenant")]
+)
+def test_verdict_owner_mismatch_leaves_the_session_to_its_owner(
+    client: TestClient, user: str, tenant: str
+) -> None:
+    """A verdict request of another owner is refused and changes nothing."""
+    sid = _create(client, ["close_left_eye"], count=1)["session_id"]
     _complete_all(client, sid)
-    bad = _verdict(client, sid, user="intruder")
-    assert bad.json()["verified"] is False
-    # Even the true owner cannot now verify — the id is consumed.
-    again = _verdict(client, sid)
-    assert again.status_code == 404
+    other = _verdict(client, sid, user=user, tenant=tenant)
+    assert other.status_code == 200
+    assert other.json() == {"verified": False}
+    # The owner still gets the verdict, and only once (single-use).
+    assert _verdict(client, sid).json() == {"verified": True}
+    assert _verdict(client, sid).status_code == 404
+
+
+def test_submit_by_the_owner_verifies(client: TestClient) -> None:
+    sid = _create(client, ["close_left_eye"], count=1)["session_id"]
+    resp = _submit(client, sid, "close_left_eye", user_id=_USER, tenant_id=_TENANT)
+    assert resp.status_code == 200
+    assert resp.json()["verified"] is True
+
+
+@pytest.mark.parametrize(
+    "owner",
+    [
+        {"user_id": "other-user", "tenant_id": _TENANT},
+        {"user_id": _USER, "tenant_id": "other-tenant"},
+        # Half an owner is not an owner.
+        {"user_id": _USER},
+        {"tenant_id": _TENANT},
+    ],
+)
+def test_submit_owner_mismatch_answers_like_an_unknown_session(
+    client: TestClient, owner: dict
+) -> None:
+    sid = _create(client, ["close_left_eye"], count=1)["session_id"]
+    resp = _submit(client, sid, "close_left_eye", **owner)
+    unknown = _submit(client, "nope", "close_left_eye", **owner)
+    assert (resp.status_code, resp.json()) == (unknown.status_code, unknown.json())
+    assert resp.status_code == 404
+    assert not any(c.completed for c in _manager().get_session(sid).challenges)
+
+
+def test_submit_without_owner_fields_still_accepted(client: TestClient) -> None:
+    """Both fields are optional: a caller that does not send them keeps working."""
+    sid = _create(client, ["close_left_eye"], count=1)["session_id"]
+    resp = _submit(client, sid, "close_left_eye")
+    assert resp.status_code == 200
+    assert resp.json()["verified"] is True
 
 
 def test_verdict_unknown_session_404(client: TestClient) -> None:
