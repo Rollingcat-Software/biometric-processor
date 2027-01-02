@@ -42,3 +42,15 @@ class FileStorageError(BiometricProcessorError):
         result["operation"] = self.operation
         result["reason"] = self.reason
         return result
+
+
+class InvalidUploadError(FileStorageError):
+    """Raised when the uploaded file itself is unusable: empty, too large or a wrong type.
+
+    The caller's fault, so it answers 4xx. A plain FileStorageError is our own failure (5xx),
+    which callers rightly treat as an outage of this service.
+    """
+
+    def __init__(self, file_path: str, reason: str) -> None:
+        super().__init__(operation="save", file_path=file_path, reason=reason)
+        self.error_code = "INVALID_UPLOAD"

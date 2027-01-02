@@ -14,7 +14,7 @@ from app.domain.exceptions.face_errors import (
 )
 from app.domain.exceptions.liveness_errors import LivenessCheckError, LivenessCheckFailedError
 from app.domain.exceptions.repository_errors import EmbeddingAlreadyExistsError, RepositoryError
-from app.domain.exceptions.storage_errors import FileStorageError
+from app.domain.exceptions.storage_errors import FileStorageError, InvalidUploadError
 from app.domain.exceptions.verification_errors import (
     EmbeddingNotFoundError,
     VerificationFailedError,
@@ -34,4 +34,5 @@ __all__ = [
     "RepositoryError",
     "EmbeddingAlreadyExistsError",
     "FileStorageError",
+    "InvalidUploadError",
 ]

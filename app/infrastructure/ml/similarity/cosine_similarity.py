@@ -77,7 +77,10 @@ class CosineSimilarityCalculator:
         # Convert to distance (0 = identical, 1 = opposite)
         # Clamp to [0, 1] to handle numerical precision issues
         cosine_distance = 1.0 - cosine_similarity
-        cosine_distance = np.clip(cosine_distance, 0.0, 1.0)
+        # A distance that is not a number (the probe overflowed) is the largest distance.
+        cosine_distance = (
+            np.clip(cosine_distance, 0.0, 1.0) if np.isfinite(cosine_distance) else 1.0
+        )
 
         distance = float(cosine_distance)
 

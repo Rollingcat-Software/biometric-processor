@@ -16,7 +16,7 @@ from app.domain.exceptions.face_errors import (
 from app.domain.exceptions.feature_errors import DemographicsError, LandmarkError
 from app.domain.exceptions.liveness_errors import LivenessCheckError, LivenessCheckFailedError
 from app.domain.exceptions.repository_errors import EmbeddingAlreadyExistsError, RepositoryError
-from app.domain.exceptions.storage_errors import FileStorageError
+from app.domain.exceptions.storage_errors import FileStorageError, InvalidUploadError
 from app.domain.exceptions.verification_errors import (
     EmbeddingNotFoundError,
     VerificationFailedError,
@@ -63,6 +63,7 @@ def setup_exception_handlers(app) -> None:
             LivenessCheckError: status.HTTP_500_INTERNAL_SERVER_ERROR,
             RepositoryError: status.HTTP_500_INTERNAL_SERVER_ERROR,
             EmbeddingAlreadyExistsError: status.HTTP_409_CONFLICT,
+            InvalidUploadError: status.HTTP_400_BAD_REQUEST,
             FileStorageError: status.HTTP_500_INTERNAL_SERVER_ERROR,
         }
 

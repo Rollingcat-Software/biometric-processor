@@ -16,6 +16,7 @@ Integration:
 """
 
 import logging
+import math
 from typing import List, Optional
 
 import numpy as np
@@ -23,6 +24,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field, field_validator
 
 from app.api.schemas.biometric_response import BiometricResponse as _SharedBiometricResponse
+from app.api.schemas.embedding_vector import validate_embedding_vector
 from app.core.container import (
     get_speaker_embedder,
     get_thread_pool,
@@ -95,7 +97,12 @@ async def _match_probe_against_enrollment(
     unit_probe = _l2_normalize(probe_embedding)
     unit_centroid = _l2_normalize(enrolled_embedding)
     similarity = float(np.dot(unit_probe, unit_centroid))
-    similarity = max(0.0, min(1.0, similarity))
+    if math.isfinite(similarity):
+        similarity = max(0.0, min(1.0, similarity))
+    else:
+        # Not a number is never a match.
+        logger.warning("Voice similarity is not a number, answering no match")
+        similarity = 0.0
 
     verified = similarity >= VERIFY_THRESHOLD
 
@@ -160,13 +167,8 @@ class VoiceEmbeddingRequest(BaseModel):
 
     @field_validator("embedding")
     @classmethod
-    def _validate_embedding_length(cls, value: List[float]) -> List[float]:
-        if len(value) != VOICE_EMBEDDING_DIMENSION:
-            raise ValueError(
-                f"embedding must have exactly {VOICE_EMBEDDING_DIMENSION} "
-                f"elements, got {len(value)}"
-            )
-        return value
+    def _validate_embedding(cls, value: List[float]) -> List[float]:
+        return validate_embedding_vector(value, VOICE_EMBEDDING_DIMENSION)
 
 
 class VoiceEnrollEmbeddingRequest(VoiceEmbeddingRequest):
