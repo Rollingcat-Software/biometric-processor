@@ -373,7 +373,8 @@ class PuzzleSessionManager:
         both must match the session owner; otherwise the session is left
         unchanged (no attempt is counted) and the answer is the one for an
         unknown session. When neither is given the owner cannot be checked here:
-        this keeps an identity-core-api that does not send them yet working.
+        this keeps an identity-core-api that does not send them yet working, and
+        each such submission is logged as a warning.
         """
         now = now if now is not None else self._clock()
         self._maybe_purge(now)
@@ -386,8 +387,14 @@ class PuzzleSessionManager:
             self._sessions.pop(session_id, None)
             return (False, "SESSION_EXPIRED")
 
-        owner_given = user_id is not None or tenant_id is not None
-        if owner_given and not session.is_owned_by(user_id, tenant_id):
+        if user_id is None and tenant_id is None:
+            # Visible on purpose: no such line may remain before the two fields
+            # become required.
+            logger.warning(
+                "Puzzle submit without owner fields, owner not checked: session=%s",
+                session_id,
+            )
+        elif not session.is_owned_by(user_id, tenant_id):
             self._log_owner_mismatch("submit", session, user_id, tenant_id)
             return (False, "SESSION_NOT_FOUND")
 

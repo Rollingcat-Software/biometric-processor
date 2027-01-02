@@ -352,7 +352,8 @@ face + 9 hand challenge types (canonical contract:
   fails), marks the challenge complete. Used by the client for per-challenge UX only.
   Optional `user_id` + `tenant_id` (stamped by identity-core-api from its MFA session):
   if either is sent, both must match the session owner, else 404 and nothing changes
-  (no attempt counted). A caller that sends neither is not checked here.
+  (no attempt counted). A caller that sends neither is not checked here;
+  each such submission is logged as a warning.
 - **`POST /liveness/puzzle-session/{session_id}/verdict`** — `verified` =
   (all issued challenges validated) AND (owner matches) AND (not expired) AND
   (not already consumed); the owner's call CONSUMES the session (single-use), a call

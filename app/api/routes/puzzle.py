@@ -773,7 +773,7 @@ async def puzzle_session_verdict(
     request: PuzzleSessionVerdictRequest,
     manager: PuzzleSessionManager = Depends(get_puzzle_session_manager),
 ) -> PuzzleSessionVerdictResponse:
-    """Return the authoritative verdict and consume the session (single-use)."""
+    """Return the authoritative verdict; the owner's call consumes the session."""
     result, trace_digest = manager.verdict_with_trace_digest(
         session_id,
         user_id=request.user_id,
