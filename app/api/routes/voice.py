@@ -100,8 +100,8 @@ async def _match_probe_against_enrollment(
     if math.isfinite(similarity):
         similarity = max(0.0, min(1.0, similarity))
     else:
-        # min(1.0, nan) is 1.0: without this a probe that overflows is a perfect match.
-        logger.warning(f"Voice similarity is not a number, refusing the probe: user_id={user_id}")
+        # Not a number is never a match.
+        logger.warning("Voice similarity is not a number, answering no match")
         similarity = 0.0
 
     verified = similarity >= VERIFY_THRESHOLD

@@ -1,7 +1,7 @@
 """Bad input of one caller answers 4xx, never 500.
 
-identity-core-api counts a 5xx answer as an outage of this service. An empty picture that
-answered 500 therefore let a single caller stop the face login of everybody.
+identity-core-api counts a 5xx answer as an outage of this service, so 5xx is kept for our
+own failures.
 """
 
 import json

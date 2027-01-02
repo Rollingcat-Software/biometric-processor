@@ -621,7 +621,6 @@ def test_enroll_embedding_rejects_wrong_length(bad_len):
     ids=["all infinite", "one infinite", "all NaN"],
 )
 async def test_similarity_that_is_not_a_number_is_no_match(probe):
-    """``min(1.0, nan)`` is 1.0: such a probe was accepted with confidence 1.0."""
     repo = Mock()
     repo.find_by_user_id = AsyncMock(return_value=_unit_embedding(7))
 
