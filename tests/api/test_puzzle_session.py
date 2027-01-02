@@ -21,6 +21,7 @@ Coverage:
   * verdict with wrong user_id/tenant_id → false (owner binding), and the
     owner's session stays usable;
   * submit with another owner → 404, and the owner's session stays unchanged;
+  * submit without both owner fields → 422, and the session stays unchanged;
   * expired session → false / 404;
   * the session spans both face and hand challenge types.
 """
@@ -81,7 +82,10 @@ def _create(client: TestClient, allowed, count, user=_USER, tenant=_TENANT) -> d
     return resp.json()
 
 
-def _submit(client: TestClient, sid: str, action: str, metrics=None, **owner) -> dict:
+_OWNER = {"user_id": _USER, "tenant_id": _TENANT}
+
+
+def _submit(client: TestClient, sid: str, action: str, metrics=None, owner=_OWNER):
     body = {
         **owner,
         "action": action,
@@ -290,7 +294,7 @@ def test_verdict_owner_mismatch_leaves_the_session_to_its_owner(
 
 def test_submit_by_the_owner_verifies(client: TestClient) -> None:
     sid = _create(client, ["close_left_eye"], count=1)["session_id"]
-    resp = _submit(client, sid, "close_left_eye", user_id=_USER, tenant_id=_TENANT)
+    resp = _submit(client, sid, "close_left_eye", owner=_OWNER)
     assert resp.status_code == 200
     assert resp.json()["verified"] is True
 
@@ -300,28 +304,39 @@ def test_submit_by_the_owner_verifies(client: TestClient) -> None:
     [
         {"user_id": "other-user", "tenant_id": _TENANT},
         {"user_id": _USER, "tenant_id": "other-tenant"},
-        # Half an owner is not an owner.
-        {"user_id": _USER},
-        {"tenant_id": _TENANT},
     ],
 )
 def test_submit_owner_mismatch_answers_like_an_unknown_session(
     client: TestClient, owner: dict
 ) -> None:
     sid = _create(client, ["close_left_eye"], count=1)["session_id"]
-    resp = _submit(client, sid, "close_left_eye", **owner)
-    unknown = _submit(client, "nope", "close_left_eye", **owner)
+    resp = _submit(client, sid, "close_left_eye", owner=owner)
+    unknown = _submit(client, "nope", "close_left_eye", owner=owner)
     assert (resp.status_code, resp.json()) == (unknown.status_code, unknown.json())
     assert resp.status_code == 404
     assert not any(c.completed for c in _manager().get_session(sid).challenges)
 
 
-def test_submit_without_owner_fields_still_accepted(client: TestClient) -> None:
-    """Both fields are optional: a caller that does not send them keeps working."""
+@pytest.mark.parametrize(
+    "owner, refused",
+    [
+        ({}, {"user_id", "tenant_id"}),
+        ({"user_id": _USER}, {"tenant_id"}),
+        ({"tenant_id": _TENANT}, {"user_id"}),
+        ({"user_id": None, "tenant_id": None}, {"user_id", "tenant_id"}),
+    ],
+)
+def test_submit_without_both_owner_fields_is_422(
+    client: TestClient, owner: dict, refused: set
+) -> None:
+    """The answer names each field that is not given, and nothing changes."""
     sid = _create(client, ["close_left_eye"], count=1)["session_id"]
-    resp = _submit(client, sid, "close_left_eye")
-    assert resp.status_code == 200
-    assert resp.json()["verified"] is True
+    resp = _submit(client, sid, "close_left_eye", owner=owner)
+    assert resp.status_code == 422
+    assert {tuple(e["loc"]) for e in resp.json()["detail"]} == {("body", f) for f in refused}
+    assert not any(c.completed for c in _manager().get_session(sid).challenges)
+    # The same submission with the owner is accepted.
+    assert _submit(client, sid, "close_left_eye").json()["verified"] is True
 
 
 def test_verdict_unknown_session_404(client: TestClient) -> None:

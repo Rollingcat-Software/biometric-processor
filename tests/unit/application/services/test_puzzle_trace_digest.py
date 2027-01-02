@@ -22,6 +22,7 @@ from app.application.services.puzzle_trace_digest import (
 from tests.unit.application.services import puzzle_trace_factory as F
 
 USER, TENANT = "user-1", "tenant-1"
+OWNER = {"user_id": USER, "tenant_id": TENANT}
 
 GOLDEN_TRACE = {
     "version": 2,
@@ -85,7 +86,7 @@ def _submit(mgr, clock, sid, action, trace):
     clock.now += 3
     return mgr.submit_challenge(
         sid, action=action, metrics={}, start_timestamp_ms=1.0, end_timestamp_ms=2.0,
-        confidence=0.9, trace=trace,
+        confidence=0.9, trace=trace, **OWNER,
     )
 
 
@@ -122,7 +123,7 @@ def test_no_digest_on_failed_verdict_or_v1() -> None:
     s1.challenges[0].params = {}
     assert mgr1.submit_challenge(
         s1.session_id, action=C.BLINK, metrics={"ear": 0.1}, start_timestamp_ms=1.0,
-        end_timestamp_ms=2.0, confidence=0.9,
+        end_timestamp_ms=2.0, confidence=0.9, **OWNER,
     ) == (True, None)
     res1, digest1 = mgr1.verdict_with_trace_digest(s1.session_id, user_id=USER, tenant_id=TENANT)
     assert res1.verified is True and digest1 is None
@@ -152,7 +153,7 @@ def _http_pass(client, clock, include: bool | None):
         trace = F.blink_trace()
         res = client.post(
             f"/api/v1/liveness/puzzle-session/{sid}/challenge",
-            json={"action": ch["action"], "metrics": {}, "start_timestamp_ms": 1.0,
+            json={**OWNER, "action": ch["action"], "metrics": {}, "start_timestamp_ms": 1.0,
                   "end_timestamp_ms": 2.0, "confidence": 0.9, "trace": trace},
         )
         assert res.json()["verified"] is True, res.json()

@@ -142,7 +142,7 @@ class PuzzleSession:
     def is_expired(self, now: Optional[float] = None) -> bool:
         return (now if now is not None else time.time()) >= self.expires_at
 
-    def is_owned_by(self, user_id: Optional[str], tenant_id: Optional[str]) -> bool:
+    def is_owned_by(self, user_id: str, tenant_id: str) -> bool:
         return self.user_id == user_id and self.tenant_id == tenant_id
 
     def all_verified(self) -> bool:
@@ -354,9 +354,9 @@ class PuzzleSessionManager:
         start_timestamp_ms: float,
         end_timestamp_ms: float,
         confidence: float,
+        user_id: str,
+        tenant_id: str,
         trace: Optional[Dict[str, Any]] = None,
-        user_id: Optional[str] = None,
-        tenant_id: Optional[str] = None,
         now: Optional[float] = None,
     ) -> Tuple[bool, Optional[str]]:
         """Score one submitted challenge against the issued session.
@@ -369,12 +369,9 @@ class PuzzleSessionManager:
         A consumed / expired / unknown session yields ``(False, reason_code)``;
         the route maps ``SESSION_NOT_FOUND`` / ``SESSION_EXPIRED`` to HTTP 404.
 
-        ``user_id`` + ``tenant_id`` name the requester. When either is given,
-        both must match the session owner; otherwise the session is left
-        unchanged (no attempt is counted) and the answer is the one for an
-        unknown session. When neither is given the owner cannot be checked here:
-        this keeps an identity-core-api that does not send them yet working, and
-        each such submission is logged as a warning.
+        ``user_id`` + ``tenant_id`` name the requester and must both match the
+        session owner; otherwise the session is left unchanged (no attempt is
+        counted) and the answer is the one for an unknown session.
         """
         now = now if now is not None else self._clock()
         self._maybe_purge(now)
@@ -387,14 +384,7 @@ class PuzzleSessionManager:
             self._sessions.pop(session_id, None)
             return (False, "SESSION_EXPIRED")
 
-        if user_id is None and tenant_id is None:
-            # Visible on purpose: no such line may remain before the two fields
-            # become required.
-            logger.warning(
-                "Puzzle submit without owner fields, owner not checked: session=%s",
-                session_id,
-            )
-        elif not session.is_owned_by(user_id, tenant_id):
+        if not session.is_owned_by(user_id, tenant_id):
             self._log_owner_mismatch("submit", session, user_id, tenant_id)
             return (False, "SESSION_NOT_FOUND")
 
@@ -674,8 +664,8 @@ class PuzzleSessionManager:
     def _log_owner_mismatch(
         operation: str,
         session: PuzzleSession,
-        user_id: Optional[str],
-        tenant_id: Optional[str],
+        user_id: str,
+        tenant_id: str,
     ) -> None:
         logger.warning(
             "Puzzle %s owner mismatch session=%s issued_for=(%s,%s) requested_by=(%s,%s)",
