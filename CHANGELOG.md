@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### 2027-01-02 - CI check that the production image builds and starts
+
+- New workflow `image-start`: builds `Dockerfile`, starts it with `docker-compose.prod.yml`
+  (read-only root file system, dropped capabilities, resource limits) and test values, waits for
+  `/api/v1/health`, and checks for restarts and that the liveness model loaded. It runs when the
+  Dockerfile, the entrypoint, the requirements, the lock file or the compose file change.
+
 ### 2027-01-02 - Only its owner can change a puzzle session
 
 - `PuzzleSessionManager` compares the owner (`user_id` + `tenant_id`) before it changes any
