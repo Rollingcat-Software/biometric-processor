@@ -1,0 +1,135 @@
+# Proves that the production image still builds and starts.
+#
+# The unit and integration jobs in ci.yml install packages on the bare runner, so
+# they cannot see a native library that builds fine and then crashes inside the
+# image under the production limits (read-only root file system, dropped
+# capabilities). This job builds the Dockerfile and starts it with
+# docker-compose.prod.yml itself, so the limits and the environment are not
+# copied here. The compose file is only overridden to name the image built here.
+name: image-start
+
+on:
+  pull_request:
+    paths:
+      - 'Dockerfile'
+      - 'deploy/entrypoint.sh'
+      - 'requirements.txt'
+      - 'requirements-known-good-2026-05-29.lock'
+      - 'docker-compose.prod.yml'
+      - '.github/workflows/image-start.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'Dockerfile'
+      - 'deploy/entrypoint.sh'
+      - 'requirements.txt'
+      - 'requirements-known-good-2026-05-29.lock'
+      - 'docker-compose.prod.yml'
+      - '.github/workflows/image-start.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  IMAGE: biometric-processor:image-start
+  COMPOSE_PROJECT_NAME: image-start
+  COMPOSE_FILE: docker-compose.prod.yml:/tmp/image-start.override.yml
+
+jobs:
+  build-and-start:
+    name: Build and start the production image
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          docker image prune --all --force
+          df -h /
+
+      # No layer cache: the job runs when dependencies change, which invalidates
+      # the large layers anyway, and they would crowd out the other CI caches.
+      - name: Build the production image
+        run: |
+          docker build --file Dockerfile --tag "$IMAGE" .
+          docker image ls "$IMAGE"
+          df -h /
+
+      - name: Create the container under the production compose file
+        run: |
+          printf 'services:\n  biometric-api:\n    image: %s\n' "$IMAGE" > /tmp/image-start.override.yml
+
+          # Throwaway values, generated for this run only.
+          {
+            echo "POSTGRES_PASSWORD=$(openssl rand -hex 16)"
+            echo "REDIS_PASSWORD=$(openssl rand -hex 16)"
+            echo "API_KEY_SECRET=$(openssl rand -hex 32)"
+            echo "JWT_SECRET=$(openssl rand -hex 32)"
+            echo "FIVUCSAS_EMBEDDING_KEY=$(openssl rand -base64 32 | tr '+/' '-_')"
+            echo "FIVUCSAS_EMBEDDING_KEY_VERSION=1"
+            # The public checksum the Dockerfile verifies at build time.
+            echo "DEEPFACE_FACENET512_SHA256=$(sed -n 's/^ARG FACENET512_SHA256=//p' Dockerfile)"
+          } >> "$GITHUB_ENV"
+
+      - name: Start the container
+        run: |
+          docker network create backend
+          docker compose up --no-start --no-build biometric-api
+          # A new model cache volume is owned by root; the service (uid 100) must
+          # be able to download the liveness model into it, as on a running host.
+          docker run --rm --entrypoint chown \
+            --volume "${COMPOSE_PROJECT_NAME}_biometric_uniface:/cache" "$IMAGE" -R 100:101 /cache
+          docker compose start biometric-api
+          docker inspect biometric-api --format \
+            'readonly={{.HostConfig.ReadonlyRootfs}} cap_drop={{.HostConfig.CapDrop}} cap_add={{.HostConfig.CapAdd}} memory={{.HostConfig.Memory}} nanocpus={{.HostConfig.NanoCpus}} pids={{.HostConfig.PidsLimit}} tmpfs={{.HostConfig.Tmpfs}}'
+
+      - name: Wait for the health endpoint
+        run: |
+          for _ in $(seq 1 60); do
+            if [ "$(docker inspect biometric-api --format '{{.RestartCount}}')" != "0" ]; then
+              echo "::error::The container restarted while starting."
+              exit 1
+            fi
+            if docker exec biometric-api curl -fsS http://localhost:8001/api/v1/health; then
+              echo
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "::error::/api/v1/health did not answer 200 within 5 minutes."
+          exit 1
+
+      - name: Check that it stays up and loaded the liveness model
+        run: |
+          sleep 30
+          state=$(docker inspect biometric-api --format '{{.State.Running}} {{.RestartCount}} {{.State.OOMKilled}}')
+          echo "running restarts oom-killed: $state"
+          test "$state" = "true 0 false"
+          docker exec biometric-api curl -fsS -o /dev/null -w 'health HTTP %{http_code}\n' http://localhost:8001/api/v1/health
+          # The warm-up is not fatal in the app, so its success is checked here:
+          # loading this ONNX session is where an earlier image crashed.
+          docker logs biometric-api 2>&1 | grep -F 'UniFace MiniFASNet model loaded'
+
+      - name: Versions inside the image
+        run: |
+          docker exec --user app biometric-api python -c '
+          from importlib.metadata import version
+          import PIL.Image, google.protobuf, onnxruntime, torch
+          for name in ("Pillow", "torch", "onnxruntime", "protobuf"):
+              print(name, version(name))
+          '
+
+      - name: Container state and log on failure
+        if: failure()
+        run: |
+          docker inspect biometric-api --format '{{json .State}} restarts={{.RestartCount}}' || true
+          docker logs --tail 400 biometric-api 2>&1 || true
