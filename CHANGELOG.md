@@ -55,6 +55,14 @@
   `PostgresSessionRepository` / `PostgresIncidentRepository` write. Both are unused while
   `PROCTOR_STORAGE_TYPE=memory` and `PROCTORING_ROUTER_ENABLED=false` (the defaults).
 
+### 2026-12-22 - The passive score is the probability of a live face (#225)
+
+- `UniFaceLivenessDetector` scores the live class instead of the winning class. A spoof verdict
+  or an answer in an unknown format is refused whatever the threshold, and the model receives
+  BGR pictures as it expects.
+- The hybrid detector and live analysis never turn a refusal of the model into an acceptance.
+- Real people may be refused more often at the unchanged threshold of 70.
+
 ### 2026-11-09 - Challenge draws come from the OS CSPRNG behind a random source port
 
 - New port `app/domain/interfaces/random_source.py` (`IRandomSource`: choice, sample,

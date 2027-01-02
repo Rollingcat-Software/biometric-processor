@@ -19,7 +19,6 @@ import logging
 from functools import lru_cache
 from typing import TYPE_CHECKING, Any, Optional
 
-import cv2
 import numpy as np
 
 from app.domain.entities.liveness_result import LivenessResult
@@ -82,8 +81,9 @@ class UniFaceLivenessDetector(ILivenessDetector):
     """Liveness detector using UniFace MiniFASNet ONNX model.
 
     This implementation wraps the uniface.spoofing.MiniFASNet model
-    to provide anti-spoofing predictions. The model outputs a confidence
-    score indicating whether a face is real or spoofed.
+    to provide anti-spoofing predictions. The model names the winning class
+    (real or spoof) and its confidence; the score reported here is always the
+    probability of a live face.
 
     Follows Single Responsibility Principle: only handles MiniFASNet-based
     liveness detection. Dependencies are injected via constructor parameters.
@@ -204,27 +204,32 @@ class UniFaceLivenessDetector(ILivenessDetector):
             # typed as `MiniFASNet`, not `Optional[MiniFASNet]`.
             model = await self._ensure_model_loaded()
 
-            # Convert BGR to RGB (UniFace expects RGB)
-            image_rgb = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
-
-            # Run MiniFASNet prediction
-            # The model returns a list of predictions per detected face
-            h, w = image_rgb.shape[:2]
+            # The picture goes in as it is: uniface 3.6.0 documents and expects BGR
+            # (`MiniFASNet.predict`: "Input image in BGR format"; `preprocess` only
+            # transposes, it never swaps channels). An RGB conversion here makes the
+            # model judge a face with blue skin.
+            #
+            # The box covers the whole picture: the port receives the face region
+            # already cut out, so nothing is left for the 2.7x margin that
+            # `MiniFASNet._crop_face` takes around a face box. uniface then clamps the
+            # scale to the picture, i.e. the model sees all of it. (The puzzle spot
+            # check hands over whole camera frames without a face box.)
+            h, w = image.shape[:2]
             bbox = [0, 0, w, h]
             # P2.11: ONNX inference is CPU-bound — offload off the event loop
             # via the project's shared ThreadPoolManager so ML_THREAD_POOL_SIZE
             # is honored (was asyncio.to_thread, which uses the default executor).
             from app.core.container import get_thread_pool
-            raw_prediction = await get_thread_pool().run_blocking(
-                model.predict, image_rgb, bbox
-            )
-            predictions = self._normalize_predictions(raw_prediction)
+            prediction = await get_thread_pool().run_blocking(model.predict, image, bbox)
 
-            if not predictions:
-                # No face detected by MiniFASNet - fall back to "real" with low confidence
-                logger.warning(
-                    "MiniFASNet did not detect any face, "
-                    "returning indeterminate failure result"
+            verdict = self._read_verdict(prediction)
+            if verdict is None:
+                # Not marked `indeterminate`: that flag lets the hybrid detector fall
+                # back to its heuristics, and an answer nobody can read must reject.
+                logger.error(
+                    "Unknown MiniFASNet result format %s; rejecting the picture. "
+                    "Check the installed uniface version against requirements.txt",
+                    type(prediction).__name__,
                 )
                 return LivenessResult(
                     is_live=False,
@@ -234,27 +239,20 @@ class UniFaceLivenessDetector(ILivenessDetector):
                     confidence=0.0,
                     details={
                         "backend_score": 0.0,
-                        "fallback_reason": "no_face_detected",
-                        "indeterminate": True,
+                        "is_real": False,
+                        "fallback_reason": "unknown_result_format",
                     },
                 )
 
-            # Use the first (or largest) prediction
-            prediction = predictions[0]
-
-            # Extract the anti-spoofing score
-            # MiniFASNet returns a score where higher = more likely real
-            # The exact attribute depends on the uniface API
-            score = self._extract_score(prediction)
-
-            # Convert to 0-100 scale
-            liveness_score = min(100.0, max(0.0, score * 100.0))
-
-            is_live = liveness_score >= self._liveness_threshold
+            is_real, live_probability = verdict
+            liveness_score = live_probability * 100.0
+            # The class counts as well as the score: the model has three classes, so
+            # a spoof verdict below 50% confidence still leaves a score above 50.
+            is_live = is_real and liveness_score >= self._liveness_threshold
 
             logger.info(
                 f"UniFace liveness detection complete: "
-                f"score={liveness_score:.2f}, is_live={is_live}"
+                f"score={liveness_score:.2f}, is_real={is_real}, is_live={is_live}"
             )
 
             return LivenessResult(
@@ -262,8 +260,8 @@ class UniFaceLivenessDetector(ILivenessDetector):
                 score=liveness_score,
                 challenge="uniface_minifasnet",
                 challenge_completed=True,
-                confidence=score,
-                details={"backend_score": score},
+                confidence=live_probability,
+                details={"backend_score": live_probability, "is_real": is_real},
             )
 
         except LivenessCheckError:
@@ -286,74 +284,32 @@ class UniFaceLivenessDetector(ILivenessDetector):
                 },
             )
 
-    def _normalize_predictions(self, raw_prediction: Any) -> list[Any]:
-        """Normalize UniFace prediction output to a list.
+    @staticmethod
+    def _read_verdict(prediction: Any) -> Optional[tuple[bool, float]]:
+        """Read a uniface `SpoofingResult` as (is_real, probability of a live face).
 
-        UniFace can return either:
-        - a list/tuple of predictions
-        - a single SpoofingResult-like object
-        - None
-        """
-        if raw_prediction is None:
-            return []
-
-        if isinstance(raw_prediction, (list, tuple)):
-            return list(raw_prediction)
-
-        return [raw_prediction]
-
-    def _extract_score(self, prediction) -> float:
-        """Extract the anti-spoofing confidence score from a MiniFASNet prediction.
-
-        Handles different prediction formats that MiniFASNet may return.
-
-        Args:
-            prediction: A single prediction result from MiniFASNet
+        `confidence` belongs to the winning class, whichever that is, so it is the
+        probability of a live face only when `is_real` is true. For a spoof verdict
+        the live class can hold at most the remainder, `1 - confidence`.
 
         Returns:
-            Confidence score in range [0.0, 1.0] where higher = more likely real
+            None for anything that does not carry a boolean `is_real` and a
+            probability `confidence`. The caller rejects such a picture.
         """
-        # MiniFASNet prediction may be a dict, tuple, or object with attributes
-        if isinstance(prediction, dict):
-            # Try common key names
-            for key in ("score", "confidence", "real_score", "liveness"):
-                if key in prediction:
-                    return float(prediction[key])
-            # If dict has 'label' and 'score' pattern
-            if "label" in prediction:
-                score = float(prediction.get("score", prediction.get("confidence", 0.5)))
-                # If label indicates spoof, invert the score
-                label = str(prediction["label"]).lower()
-                if label in ("spoof", "fake", "attack", "0"):
-                    return 1.0 - score
-                return score
+        is_real = getattr(prediction, "is_real", None)
+        confidence = getattr(prediction, "confidence", None)
+        if not isinstance(is_real, (bool, np.bool_)):
+            return None
+        if isinstance(confidence, (bool, np.bool_)) or not isinstance(
+            confidence, (int, float, np.integer, np.floating)
+        ):
+            return None
+        # Also false for NaN.
+        if not 0.0 <= confidence <= 1.0:
+            return None
 
-        elif isinstance(prediction, (list, tuple)):
-            # Assume [label, score] or [score]
-            if len(prediction) >= 2:
-                label = prediction[0]
-                score = float(prediction[1])
-                if isinstance(label, str) and label.lower() in ("spoof", "fake", "attack"):
-                    return 1.0 - score
-                return score
-            elif len(prediction) == 1:
-                return float(prediction[0])
-
-        elif isinstance(prediction, (int, float)):
-            return float(prediction)
-
-        elif hasattr(prediction, "score"):
-            return float(prediction.score)
-
-        elif hasattr(prediction, "confidence"):
-            return float(prediction.confidence)
-
-        # Fallback: moderate confidence
-        logger.warning(
-            f"Unknown MiniFASNet prediction format: {type(prediction)}, "
-            f"using default score 0.5"
-        )
-        return 0.5
+        probability = float(confidence)
+        return bool(is_real), probability if is_real else 1.0 - probability
 
     def get_challenge_type(self) -> str:
         """Get the type of liveness challenge used.

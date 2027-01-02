@@ -253,6 +253,15 @@ the gated files run.
   and anti-spoof (`SpoofDetectedError`) failures, ML timeouts, MultipleFaces,
   and any unexpected error stay **FATAL** (abort fail-closed) — only
   quality-class failures are skippable (see `_SKIPPABLE_FRAME_ERRORS`).
+- **What a passive liveness score means (#225, 2026-12-22)**: uniface's `SpoofingResult.confidence`
+  belongs to the WINNING class, so `UniFaceLivenessDetector` scores `confidence` only when
+  `is_real`, else `1 - confidence`, and refuses every spoof verdict whatever the threshold (three
+  classes: a spoof can win with 40%). An unknown result format is refused and logged as an error,
+  never marked `indeterminate` (that flag lets the hybrid detector decide without the model).
+  Pictures go to uniface in **BGR**, as OpenCV loads them. Motion and pulse in live analysis may
+  lower a verdict, never lift a rejection. Tests use the library's own code with only the network
+  output replaced (`tests/unit/minifasnet_double.py`); `test_uniface_real_model.py` runs the real
+  weights on local pictures (`LIVENESS_FRAMES_DIR`), because no face goes into this public repo.
 - **Voice**: enroll, verify, search, delete, **exists** — Resemblyzer 256-dim speaker embeddings, centroid-based
 - Routes: `voice.py`, repo: `pgvector_voice_repository.py`, embedder: `speaker_embedder.py`
 - **Enrollment-existence probes (login triage F2/F7/F9, 2026-06-12):**
