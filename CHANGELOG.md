@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+### 2027-01-02 - Only its owner can change a puzzle session
+
+- `PuzzleSessionManager` compares the owner (`user_id` + `tenant_id`) before it changes any
+  state. A verdict request for another owner still answers `verified:false`, and no longer
+  consumes the owner's session.
+- `POST /liveness/puzzle-session/{session_id}/challenge` accepts optional `user_id` and
+  `tenant_id`. If either is sent, both must match the owner; otherwise the answer is the 404 of
+  an unknown session and no attempt is counted. Without them the endpoint behaves as before, so
+  this service and identity-core-api can be deployed in either order. Submissions are checked
+  only once identity-core-api sends both fields; until then each unchecked submission is logged
+  as a warning.
+
 ### 2026-11-09 - `alembic upgrade head` builds the schema on an empty database (#189)
 
 - `models.py`: `FaceEmbeddingModel.metadata` and `APIKeyModel.metadata` are now the attribute

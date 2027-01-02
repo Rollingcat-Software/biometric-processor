@@ -61,10 +61,10 @@ def _session(mgr: PuzzleSessionManager, actions: List[C], difficulty: str = "sta
     return s
 
 
-def _submit(mgr, sid, action, trace=None, metrics=None):
+def _submit(mgr, sid, action, trace=None, metrics=None, **owner):
     return mgr.submit_challenge(
         sid, action=action, metrics=metrics or {}, start_timestamp_ms=1.0,
-        end_timestamp_ms=2.0, confidence=0.9, trace=trace,
+        end_timestamp_ms=2.0, confidence=0.9, trace=trace, **owner,
     )
 
 
@@ -132,6 +132,50 @@ def test_v2_trace_longer_than_server_elapsed_rejected() -> None:
         False,
         "TRACE_LONGER_THAN_ELAPSED",
     )
+
+
+def test_v2_submit_by_another_owner_uses_no_attempt() -> None:
+    clock = FakeClock()
+    mgr = _mgr(clock)
+    s = _session(mgr, [C.BLINK, C.OPEN_MOUTH])
+    clock.advance(3)
+    for owner in (
+        {"user_id": "user-2", "tenant_id": TENANT},
+        {"user_id": USER, "tenant_id": "tenant-2"},
+    ):
+        for _ in range(PuzzleSessionManager.MAX_ATTEMPTS_PER_CHALLENGE):
+            assert _submit(mgr, s.session_id, C.BLINK, **owner) == (False, "SESSION_NOT_FOUND")
+    assert s.challenges[0].attempts == 0
+    assert s.failed is False
+
+    # The owner completes the session as if nothing had happened.
+    own = {"user_id": USER, "tenant_id": TENANT}
+    assert _submit(mgr, s.session_id, C.BLINK, trace=TRACES[C.BLINK](), **own) == (True, None)
+    clock.advance(3)
+    assert _submit(
+        mgr, s.session_id, C.OPEN_MOUTH, trace=TRACES[C.OPEN_MOUTH](), **own
+    ) == (True, None)
+    assert mgr.verdict(s.session_id, user_id="user-2", tenant_id=TENANT) == (
+        False,
+        "OWNER_MISMATCH",
+    )
+    assert mgr.verdict(s.session_id, **own) == (True, None)
+    assert mgr.verdict(s.session_id, **own) == (False, "SESSION_NOT_FOUND")
+
+
+@pytest.mark.parametrize(
+    "owner, warned", [({}, True), ({"user_id": USER, "tenant_id": TENANT}, False)]
+)
+def test_v2_submit_without_owner_fields_is_logged(owner, warned, caplog) -> None:
+    clock = FakeClock()
+    mgr = _mgr(clock)
+    s = _session(mgr, [C.BLINK])
+    clock.advance(3)
+    with caplog.at_level("WARNING"):
+        assert _submit(mgr, s.session_id, C.BLINK, trace=TRACES[C.BLINK](), **owner) == (True, None)
+    lines = [m for m in caplog.messages if "without owner fields" in m]
+    assert len(lines) == int(warned)
+    assert all(s.session_id in line for line in lines)
 
 
 def test_v2_attempt_cap_burns_session() -> None:
