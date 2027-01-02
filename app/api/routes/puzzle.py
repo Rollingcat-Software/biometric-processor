@@ -704,11 +704,12 @@ async def create_puzzle_session(
         "challenge in the session. Metric is REQUIRED on this path "
         "(absent/empty metrics → verified=false, METRIC_REQUIRED). On success "
         "the challenge is marked complete. This is per-challenge UX feedback, "
-        "NOT the auth gate (that is /verdict)."
+        "NOT the auth gate (that is /verdict). When user_id or tenant_id is sent, "
+        "both must match the session owner; otherwise 404 and no change."
     ),
     responses={
         200: {"description": "Per-challenge verdict returned."},
-        404: {"description": "Unknown or expired session."},
+        404: {"description": "Unknown or expired session, or not the owner's."},
     },
 )
 async def submit_puzzle_challenge(
@@ -732,6 +733,8 @@ async def submit_puzzle_challenge(
         end_timestamp_ms=request.end_timestamp_ms,
         confidence=request.confidence,
         trace=request.trace.model_dump() if request.trace is not None else None,
+        user_id=request.user_id,
+        tenant_id=request.tenant_id,
     )
 
     # Unknown / expired session → 404 (the session id is opaque + ephemeral).
@@ -752,11 +755,12 @@ async def submit_puzzle_challenge(
     description=(
         "The AUTH GATE. Returns verified=true iff ALL issued challenges were "
         "validated AND the session owner matches user_id+tenant_id AND the "
-        "session is not expired AND not already consumed. CONSUMES the session "
-        "(single-use). Anything else → verified=false; unknown/expired → 404."
+        "session is not expired AND not already consumed. The owner's call "
+        "CONSUMES the session (single-use); a call for another owner leaves it "
+        "unchanged. Anything else → verified=false; unknown/expired → 404."
     ),
     responses={
-        200: {"description": "Verdict returned; session consumed."},
+        200: {"description": "Verdict returned; consumed if the owner asked."},
         404: {"description": "Unknown or expired session."},
     },
     # binding_checked is omitted unless it is true, and trace_digest unless it
@@ -769,7 +773,7 @@ async def puzzle_session_verdict(
     request: PuzzleSessionVerdictRequest,
     manager: PuzzleSessionManager = Depends(get_puzzle_session_manager),
 ) -> PuzzleSessionVerdictResponse:
-    """Return the authoritative verdict and consume the session (single-use)."""
+    """Return the authoritative verdict; the owner's call consumes the session."""
     result, trace_digest = manager.verdict_with_trace_digest(
         session_id,
         user_id=request.user_id,
