@@ -340,14 +340,17 @@ def _liveness_evidence(result: LivenessResult, suppressed_block: bool = False) -
     """State what /verify checked, so the caller never has to assume it.
 
     identity-core-api accepts a picture for an enforced tenant only with
-    ``checked`` and ``is_live`` both true. The ``fail_open`` policy for a missing
-    anti-spoof model passes a picture nobody checked, and
-    ``ANTISPOOF_BLOCK_ENFORCE=false`` lets a blocked one through: neither is a
-    proof of a live person, and both are stated here.
+    ``checked`` and ``is_live`` both true. ``checked`` is false when the anti-spoof
+    model is missing (policy ``fail_open``) or gave no answer, so that the hybrid
+    backend decided without it. ``is_live`` is false when a block was suppressed
+    with ``ANTISPOOF_BLOCK_ENFORCE=false``.
     """
     details = result.details or {}
+    model_answered = not (
+        details.get("antispoof_model_missing") or details.get("hybrid_fallback_to_enhanced")
+    )
     return LivenessEvidence(
-        checked=not details.get("antispoof_model_missing", False),
+        checked=model_answered,
         is_live=result.is_live and not suppressed_block,
         backend=settings.get_liveness_backend(),
     )

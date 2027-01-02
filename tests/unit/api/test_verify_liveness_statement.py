@@ -15,6 +15,7 @@ from starlette.datastructures import Headers
 
 from app.api.schemas.verification import EmbeddingVerifyRequest
 from app.domain.entities.liveness_result import LivenessResult
+from app.infrastructure.ml.liveness.hybrid_liveness_detector import HybridLivenessDetector
 from tests.unit.api.test_face_exists_route import verification_routes as routes
 
 USER = "11111111-1111-1111-1111-111111111111"
@@ -64,6 +65,21 @@ async def test_a_checked_picture_is_stated_as_live():
 async def test_a_missing_antispoof_model_is_stated_as_not_checked():
     answer = await _verify(_live(antispoof_model_missing=True))
 
+    assert answer.liveness.checked is False
+
+
+@pytest.mark.asyncio
+async def test_a_decision_without_the_model_is_stated_as_not_checked():
+    """Runs the real hybrid detector, so a renamed detail key fails here."""
+    convinced = Mock(check_liveness=AsyncMock(return_value=_live()))
+    silent = Mock(check_liveness=AsyncMock(return_value=_live(is_live=False, indeterminate=True)))
+    result = await HybridLivenessDetector(
+        liveness_threshold=70.0, enhanced_detector=convinced, uniface_detector=silent
+    ).check_liveness(Mock())
+
+    answer = await _verify(result)
+
+    assert answer.verified is True
     assert answer.liveness.checked is False
 
 
