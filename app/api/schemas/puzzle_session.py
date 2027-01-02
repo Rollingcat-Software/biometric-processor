@@ -190,6 +190,17 @@ class PuzzleSessionChallengeRequest(BaseModel):
             "ignores `metrics`); ignored on the legacy v1 path."
         ),
     )
+    user_id: Optional[str] = Field(
+        default=None,
+        description=(
+            "Requesting user, set by identity-core-api from its own session. When "
+            "user_id or tenant_id is given, both must match the session owner; "
+            "otherwise the answer is 404 and the session is unchanged."
+        ),
+    )
+    tenant_id: Optional[str] = Field(
+        default=None, description="Requesting tenant; see `user_id`."
+    )
 
 
 class PuzzleSessionChallengeResponse(BaseModel):
@@ -239,14 +250,15 @@ class PuzzleSessionVerdictRequest(BaseModel):
 
 
 class PuzzleSessionVerdictResponse(BaseModel):
-    """VERDICT result — authoritative pass/fail. Session is consumed on this call."""
+    """VERDICT result — authoritative pass/fail. The owner's call consumes the session."""
 
     verified: bool = Field(
         ...,
         description=(
             "True iff all issued challenges validated AND owner matches AND not "
             "expired AND not already consumed. The session is single-use: a "
-            "second verdict call returns false."
+            "second verdict call returns false. A call for another owner is "
+            "false and leaves the session unchanged."
         ),
     )
     binding_checked: Optional[bool] = Field(

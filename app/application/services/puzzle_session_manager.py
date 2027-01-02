@@ -16,7 +16,8 @@ Trust properties enforced (all four):
   * The session is **single-use** — ``verdict`` consumes it; a second verdict on
     the same id fails.
   * The session is **bound to ``user_id`` + ``tenant_id``** — a session issued for
-    A cannot produce a verified verdict for B.
+    A cannot produce a verified verdict for B, and a request made for B never
+    changes A's session: the owner is compared before any state changes.
 
 The store is an in-memory dict keyed by ``session_id`` (mirrors how
 ``ActiveGestureLivenessManager`` holds per-session scratch state in-process; the
@@ -140,6 +141,9 @@ class PuzzleSession:
 
     def is_expired(self, now: Optional[float] = None) -> bool:
         return (now if now is not None else time.time()) >= self.expires_at
+
+    def is_owned_by(self, user_id: Optional[str], tenant_id: Optional[str]) -> bool:
+        return self.user_id == user_id and self.tenant_id == tenant_id
 
     def all_verified(self) -> bool:
         return bool(self.challenges) and all(
@@ -351,6 +355,8 @@ class PuzzleSessionManager:
         end_timestamp_ms: float,
         confidence: float,
         trace: Optional[Dict[str, Any]] = None,
+        user_id: Optional[str] = None,
+        tenant_id: Optional[str] = None,
         now: Optional[float] = None,
     ) -> Tuple[bool, Optional[str]]:
         """Score one submitted challenge against the issued session.
@@ -362,6 +368,13 @@ class PuzzleSessionManager:
 
         A consumed / expired / unknown session yields ``(False, reason_code)``;
         the route maps ``SESSION_NOT_FOUND`` / ``SESSION_EXPIRED`` to HTTP 404.
+
+        ``user_id`` + ``tenant_id`` name the requester. When either is given,
+        both must match the session owner; otherwise the session is left
+        unchanged (no attempt is counted) and the answer is the one for an
+        unknown session. When neither is given the owner cannot be checked here:
+        this keeps an identity-core-api that does not send them yet working, and
+        each such submission is logged as a warning.
         """
         now = now if now is not None else self._clock()
         self._maybe_purge(now)
@@ -373,6 +386,17 @@ class PuzzleSessionManager:
         if session.is_expired(now):
             self._sessions.pop(session_id, None)
             return (False, "SESSION_EXPIRED")
+
+        if user_id is None and tenant_id is None:
+            # Visible on purpose: no such line may remain before the two fields
+            # become required.
+            logger.warning(
+                "Puzzle submit without owner fields, owner not checked: session=%s",
+                session_id,
+            )
+        elif not session.is_owned_by(user_id, tenant_id):
+            self._log_owner_mismatch("submit", session, user_id, tenant_id)
+            return (False, "SESSION_NOT_FOUND")
 
         if session.trace_contract == "v2":
             return self._submit_v2(
@@ -573,9 +597,11 @@ class PuzzleSessionManager:
           * owner ``user_id`` + ``tenant_id`` match the requester,
           * every issued challenge was completed AND validated.
 
-        The session is consumed (marked + removed) whenever it exists and is not
-        expired — including on a False verdict — so a captured trace cannot be
-        replayed against the same id. Unknown / expired sessions return
+        The owner's request consumes the session (marked + removed) whenever it
+        exists and is not expired — including on a False verdict — so a captured
+        trace cannot be replayed against the same id. A request for another owner
+        returns ``(False, "OWNER_MISMATCH")`` and leaves the session unchanged:
+        only its owner can end it. Unknown / expired sessions return
         ``(False, "SESSION_NOT_FOUND" | "SESSION_EXPIRED")`` (route → HTTP 404).
 
         The second element is the v2 session trace digest (hex SHA-256 over the
@@ -599,21 +625,14 @@ class PuzzleSessionManager:
             self._sessions.pop(session_id, None)
             return (PuzzleVerdictResult(False, "SESSION_EXPIRED"), None)
 
-        # From here the session is live and unconsumed: consume it exactly once,
-        # regardless of the boolean outcome (single-use is unconditional).
+        if not session.is_owned_by(user_id, tenant_id):
+            self._log_owner_mismatch("verdict", session, user_id, tenant_id)
+            return (PuzzleVerdictResult(False, "OWNER_MISMATCH"), None)
+
+        # From here the session is live, unconsumed and the requester owns it:
+        # consume it exactly once, regardless of the boolean outcome.
         session.consumed = True
         self._sessions.pop(session_id, None)
-
-        if session.user_id != user_id or session.tenant_id != tenant_id:
-            logger.warning(
-                "Puzzle verdict owner mismatch session=%s issued_for=(%s,%s) requested_by=(%s,%s)",
-                session_id,
-                session.user_id,
-                session.tenant_id,
-                user_id,
-                tenant_id,
-            )
-            return (PuzzleVerdictResult(False, "OWNER_MISMATCH"), None)
 
         if session.failed:
             return (PuzzleVerdictResult(False, "SESSION_FAILED"), None)
@@ -650,6 +669,23 @@ class PuzzleSessionManager:
     # ------------------------------------------------------------------
     # Introspection / maintenance
     # ------------------------------------------------------------------
+
+    @staticmethod
+    def _log_owner_mismatch(
+        operation: str,
+        session: PuzzleSession,
+        user_id: Optional[str],
+        tenant_id: Optional[str],
+    ) -> None:
+        logger.warning(
+            "Puzzle %s owner mismatch session=%s issued_for=(%s,%s) requested_by=(%s,%s)",
+            operation,
+            session.session_id,
+            session.user_id,
+            session.tenant_id,
+            user_id,
+            tenant_id,
+        )
 
     def get_session(self, session_id: str) -> Optional[PuzzleSession]:
         return self._sessions.get(session_id)
