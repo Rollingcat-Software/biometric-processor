@@ -704,12 +704,15 @@ async def create_puzzle_session(
         "challenge in the session. Metric is REQUIRED on this path "
         "(absent/empty metrics → verified=false, METRIC_REQUIRED). On success "
         "the challenge is marked complete. This is per-challenge UX feedback, "
-        "NOT the auth gate (that is /verdict). When user_id or tenant_id is sent, "
-        "both must match the session owner; otherwise 404 and no change."
+        "NOT the auth gate (that is /verdict). user_id and tenant_id are required "
+        "(422 without them) and must both match the session owner; otherwise "
+        "404 and no change."
     ),
     responses={
         200: {"description": "Per-challenge verdict returned."},
         404: {"description": "Unknown or expired session, or not the owner's."},
+        # No 422 entry: FastAPI documents it with its schema, an entry here
+        # would replace that.
     },
 )
 async def submit_puzzle_challenge(

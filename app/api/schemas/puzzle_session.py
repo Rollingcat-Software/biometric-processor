@@ -10,7 +10,8 @@ Three routes, snake_case JSON exactly as the canonical contract specifies:
     resp: PuzzleSessionCreateResponse {session_id, challenges:[{action, params?}]}
 
   POST /api/v1/liveness/puzzle-session/{session_id}/challenge
-    req:  PuzzleSessionChallengeRequest  {action, metrics, start_timestamp_ms, end_timestamp_ms, confidence}
+    req:  PuzzleSessionChallengeRequest  {user_id, tenant_id, action, metrics, start_timestamp_ms,
+                                          end_timestamp_ms, confidence, trace?}
     resp: PuzzleSessionChallengeResponse {verified, action, reason_code?}
 
   POST /api/v1/liveness/puzzle-session/{session_id}/verdict
@@ -190,17 +191,15 @@ class PuzzleSessionChallengeRequest(BaseModel):
             "ignores `metrics`); ignored on the legacy v1 path."
         ),
     )
-    user_id: Optional[str] = Field(
-        default=None,
+    user_id: str = Field(
+        ...,
         description=(
-            "Requesting user, set by identity-core-api from its own session. When "
-            "user_id or tenant_id is given, both must match the session owner; "
-            "otherwise the answer is 404 and the session is unchanged."
+            "Requesting user, set by identity-core-api from its own session. "
+            "user_id and tenant_id must both match the session owner; otherwise "
+            "the answer is 404 and the session is unchanged."
         ),
     )
-    tenant_id: Optional[str] = Field(
-        default=None, description="Requesting tenant; see `user_id`."
-    )
+    tenant_id: str = Field(..., description="Requesting tenant; see `user_id`.")
 
 
 class PuzzleSessionChallengeResponse(BaseModel):

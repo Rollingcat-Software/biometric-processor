@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+### 2027-01-02 - A puzzle challenge submission must name its owner
+
+- **Breaking for callers of this internal API:**
+  `POST /liveness/puzzle-session/{session_id}/challenge` requires `user_id` and `tenant_id`, as
+  session create and verdict already do. A request without one of them is answered with 422
+  naming the field, and the session is unchanged. This ends the transition described in the
+  next entry; the warning for submissions without the fields is removed with it.
+- Deploy only after an identity-core-api that sends both fields is live
+  (Rollingcat-Software/identity-core-api#320).
+
 ### 2027-01-02 - Only its owner can change a puzzle session
 
 - `PuzzleSessionManager` compares the owner (`user_id` + `tenant_id`) before it changes any

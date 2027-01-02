@@ -23,6 +23,7 @@ from app.application.services.puzzle_trace_verifier import FACE_TRACE_INDICES
 from tests.unit.application.services import puzzle_trace_factory as F
 
 USER, TENANT = "user-1", "tenant-1"
+OWNER = {"user_id": USER, "tenant_id": TENANT}
 
 
 class FakeClock:
@@ -61,7 +62,7 @@ def _session(mgr: PuzzleSessionManager, actions: List[C], difficulty: str = "sta
     return s
 
 
-def _submit(mgr, sid, action, trace=None, metrics=None, **owner):
+def _submit(mgr, sid, action, trace=None, metrics=None, owner=OWNER):
     return mgr.submit_challenge(
         sid, action=action, metrics=metrics or {}, start_timestamp_ms=1.0,
         end_timestamp_ms=2.0, confidence=0.9, trace=trace, **owner,
@@ -144,38 +145,20 @@ def test_v2_submit_by_another_owner_uses_no_attempt() -> None:
         {"user_id": USER, "tenant_id": "tenant-2"},
     ):
         for _ in range(PuzzleSessionManager.MAX_ATTEMPTS_PER_CHALLENGE):
-            assert _submit(mgr, s.session_id, C.BLINK, **owner) == (False, "SESSION_NOT_FOUND")
+            assert _submit(mgr, s.session_id, C.BLINK, owner=owner) == (False, "SESSION_NOT_FOUND")
     assert s.challenges[0].attempts == 0
     assert s.failed is False
 
     # The owner completes the session as if nothing had happened.
-    own = {"user_id": USER, "tenant_id": TENANT}
-    assert _submit(mgr, s.session_id, C.BLINK, trace=TRACES[C.BLINK](), **own) == (True, None)
+    assert _submit(mgr, s.session_id, C.BLINK, trace=TRACES[C.BLINK]()) == (True, None)
     clock.advance(3)
-    assert _submit(
-        mgr, s.session_id, C.OPEN_MOUTH, trace=TRACES[C.OPEN_MOUTH](), **own
-    ) == (True, None)
+    assert _submit(mgr, s.session_id, C.OPEN_MOUTH, trace=TRACES[C.OPEN_MOUTH]()) == (True, None)
     assert mgr.verdict(s.session_id, user_id="user-2", tenant_id=TENANT) == (
         False,
         "OWNER_MISMATCH",
     )
-    assert mgr.verdict(s.session_id, **own) == (True, None)
-    assert mgr.verdict(s.session_id, **own) == (False, "SESSION_NOT_FOUND")
-
-
-@pytest.mark.parametrize(
-    "owner, warned", [({}, True), ({"user_id": USER, "tenant_id": TENANT}, False)]
-)
-def test_v2_submit_without_owner_fields_is_logged(owner, warned, caplog) -> None:
-    clock = FakeClock()
-    mgr = _mgr(clock)
-    s = _session(mgr, [C.BLINK])
-    clock.advance(3)
-    with caplog.at_level("WARNING"):
-        assert _submit(mgr, s.session_id, C.BLINK, trace=TRACES[C.BLINK](), **owner) == (True, None)
-    lines = [m for m in caplog.messages if "without owner fields" in m]
-    assert len(lines) == int(warned)
-    assert all(s.session_id in line for line in lines)
+    assert mgr.verdict(s.session_id, **OWNER) == (True, None)
+    assert mgr.verdict(s.session_id, **OWNER) == (False, "SESSION_NOT_FOUND")
 
 
 def test_v2_attempt_cap_burns_session() -> None:
@@ -306,7 +289,7 @@ def test_http_round_trip_v2_with_binding(v2_client) -> None:
         action = ch["action"]
         clock.advance(4)
         body = {
-            "action": action, "metrics": {}, "start_timestamp_ms": 1.0,
+            **OWNER, "action": action, "metrics": {}, "start_timestamp_ms": 1.0,
             "end_timestamp_ms": 2.0, "confidence": 0.9, "trace": traces[action],
         }
         res = client.post(f"/api/v1/liveness/puzzle-session/{sid}/challenge", json=body)
@@ -332,10 +315,38 @@ def test_http_v2_scalar_submit_rejected(v2_client) -> None:
     clock.advance(2)
     res = client.post(
         f"/api/v1/liveness/puzzle-session/{created['session_id']}/challenge",
-        json={"action": "blink", "metrics": {"ear": 0.05}, "start_timestamp_ms": 1.0,
+        json={**OWNER, "action": "blink", "metrics": {"ear": 0.05}, "start_timestamp_ms": 1.0,
               "end_timestamp_ms": 900.0, "confidence": 0.9},
     )
     assert res.json() == {"verified": False, "action": "blink", "reason_code": "TRACE_REQUIRED"}
+
+
+@pytest.mark.parametrize("missing", [{"user_id"}, {"tenant_id"}, {"user_id", "tenant_id"}])
+def test_http_submit_without_both_owner_fields_is_422(v2_client, missing) -> None:
+    client, clock = v2_client
+    created = client.post(
+        "/api/v1/liveness/puzzle-session",
+        json={**OWNER, "allowed_challenge_types": ["blink"], "count": 1, "difficulty": "easy"},
+    ).json()
+    url = f"/api/v1/liveness/puzzle-session/{created['session_id']}/challenge"
+    body = {**OWNER, "action": created["challenges"][0]["action"], "metrics": {},
+            "start_timestamp_ms": 1.0, "end_timestamp_ms": 2.0, "confidence": 0.9,
+            "trace": F.blink_trace()}
+    clock.advance(4)
+    res = client.post(url, json={k: v for k, v in body.items() if k not in missing})
+    assert res.status_code == 422
+    assert {(e["type"], *e["loc"]) for e in res.json()["detail"]} == {
+        ("missing", "body", field) for field in missing
+    }
+    # The refused request changed nothing: the same one with the owner passes.
+    assert client.post(url, json=body).json()["verified"] is True
+
+
+def test_openapi_marks_the_submit_owner_fields_as_required() -> None:
+    app = FastAPI()
+    app.include_router(puzzle_router, prefix="/api/v1")
+    schema = app.openapi()["components"]["schemas"]["PuzzleSessionChallengeRequest"]
+    assert {"user_id", "tenant_id"} <= set(schema["required"])
 
 
 def test_http_v2_schema_rejects_oversized_or_malformed_trace(v2_client) -> None:
@@ -349,14 +360,14 @@ def test_http_v2_schema_rejects_oversized_or_malformed_trace(v2_client) -> None:
     bad["frames"][0]["f"] = bad["frames"][0]["f"][:30]
     res = client.post(
         f"/api/v1/liveness/puzzle-session/{sid}/challenge",
-        json={"action": "blink", "metrics": {}, "start_timestamp_ms": 1.0, "end_timestamp_ms": 2.0,
+        json={**OWNER, "action": "blink", "metrics": {}, "start_timestamp_ms": 1.0, "end_timestamp_ms": 2.0,
               "confidence": 0.9, "trace": bad},
     )
     assert res.status_code == 422
     huge = F.face_trace([(0, {}), (8500, {})])
     res = client.post(
         f"/api/v1/liveness/puzzle-session/{sid}/challenge",
-        json={"action": "blink", "metrics": {}, "start_timestamp_ms": 1.0, "end_timestamp_ms": 2.0,
+        json={**OWNER, "action": "blink", "metrics": {}, "start_timestamp_ms": 1.0, "end_timestamp_ms": 2.0,
               "confidence": 0.9, "trace": huge},
     )
     assert res.status_code == 422
@@ -498,7 +509,7 @@ def test_s5_http_v1_verdict_body_unchanged() -> None:
         ).json()["session_id"]
         c.post(
             f"/api/v1/liveness/puzzle-session/{sid}/challenge",
-            json={"action": "blink", "metrics": {"ear": 0.1}, "start_timestamp_ms": 1.0,
+            json={**OWNER, "action": "blink", "metrics": {"ear": 0.1}, "start_timestamp_ms": 1.0,
                   "end_timestamp_ms": 2.0, "confidence": 0.9},
         )
         body = c.post(
