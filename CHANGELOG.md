@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+### 2027-01-02 - `/verify` states what it checked about a live person
+
+- `VerificationResponse.liveness` = `{checked, is_live, backend}`. `POST /verify` sets it on
+  every 200 answer; `POST /verify-embedding` leaves it null, because without a picture nothing
+  was checked. `checked` is false when the anti-spoof model is missing (policy `fail_open`)
+  or gave no answer and the hybrid backend decided without it;
+  `is_live` is false when a block was suppressed with `ANTISPOOF_BLOCK_ENFORCE=false`.
+- identity-core-api accepts a picture for an enforced tenant only with both true. Additive
+  field, no behaviour change for other callers. Deploy this before enforcing a tenant.
+
 ### 2027-01-02 - Only its owner can change a puzzle session
 
 - `PuzzleSessionManager` compares the owner (`user_id` + `tenant_id`) before it changes any

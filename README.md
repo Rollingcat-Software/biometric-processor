@@ -528,9 +528,13 @@ Content-Type: multipart/form-data
   "confidence": 0.87,
   "distance": 0.13,
   "threshold": 0.6,
-  "message": "Face verified successfully"
+  "message": "Face verified successfully",
+  "liveness": { "checked": true, "is_live": true, "backend": "uniface" }
 }
 ```
+
+`liveness` states what the service checked. `checked` is false when the anti-spoof model was
+missing or gave no answer. `/verify-embedding` receives no picture and answers `"liveness": null`.
 
 **Example:**
 ```bash

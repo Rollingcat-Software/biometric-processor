@@ -71,6 +71,17 @@ class EnrollmentExistsResponse(BaseModel):
     exists: bool = Field(..., description="Whether a live face enrollment exists")
 
 
+class LivenessEvidence(BaseModel):
+    """The processor's own statement that it checked the picture for a live person."""
+
+    checked: bool = Field(
+        ...,
+        description="False when the check could not run (for example the anti-spoof model is missing)",
+    )
+    is_live: bool = Field(..., description="The verdict of the check")
+    backend: str = Field(..., description="Liveness backend that decided")
+
+
 class VerificationResponse(BaseModel):
     """Face verification response."""
 
@@ -79,6 +90,15 @@ class VerificationResponse(BaseModel):
     distance: float = Field(..., ge=0.0, description="Similarity distance")
     threshold: float = Field(..., description="Threshold used for verification")
     message: str = Field(..., description="Human-readable message")
+    liveness: Optional[LivenessEvidence] = Field(
+        default=None,
+        description=(
+            "What this request proved about a live person. Set by POST /verify, which "
+            "checks the picture before it compares faces. Null on POST /verify-embedding: "
+            "without a picture nothing was checked, so a caller must not read a match as a "
+            "live person."
+        ),
+    )
     device_spoof_risk: Optional[dict[str, Any]] = Field(
         default=None,
         description=(
@@ -117,6 +137,7 @@ class VerificationResponse(BaseModel):
                 "distance": 0.13,
                 "threshold": 0.6,
                 "message": "Face verified successfully",
+                "liveness": {"checked": True, "is_live": True, "backend": "uniface"},
                 "device_spoof_risk": None,
                 "antispoof_pipeline": None,
                 "ear_liveness": None,
