@@ -2,7 +2,7 @@
 
 Each test runs a consumer with the real `UniFaceLivenessDetector` and the library's own
 result handling; only the network output is given (`minifasnet_double`). The verdict is
-"fake" with 99% confidence, the case that used to pass as a live person.
+"fake" with 99% confidence.
 """
 
 from __future__ import annotations
@@ -248,7 +248,7 @@ async def test_hybrid_WhenAnswerIsUnreadable_ShouldNotFallBackToHeuristics():
 
 @pytest.mark.parametrize("confidence", [0.99, 0.35])
 async def test_live_analysis_WhenModelSaysFake_ShouldNotBeLiftedByMotionAndPulse(confidence):
-    """A replayed video moves and pulses; both signals used to outvote the model."""
+    """Both signals may lower the verdict of the model, never lift it."""
     analysis = LiveCameraAnalysisUseCase(
         detector=_face_detector(),
         quality_assessor=Mock(),

@@ -483,7 +483,7 @@ class LiveCameraAnalysisUseCase:
                     metadata[key] = value
 
             # Motion and pulse may lower the detector's verdict, never lift a
-            # rejection: a moving photo or a replayed video shows both.
+            # rejection.
             temporal_result = await self._analyze_temporal_consistency(face_image)
             if temporal_result is not None:
                 metadata["temporal_consistency_reason"] = temporal_result["reason"]

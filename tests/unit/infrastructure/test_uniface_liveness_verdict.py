@@ -1,8 +1,7 @@
 """What `UniFaceLivenessDetector` makes of the model's answer (issue #225).
 
-uniface reports the confidence of the winning class. The detector used to compare that
-number with the threshold whichever class had won, so a picture the model called fake
-with 99% confidence passed as a live person.
+uniface reports the confidence of the winning class. The score of the
+detector is always the probability of a live face, whichever class won.
 """
 
 from __future__ import annotations
